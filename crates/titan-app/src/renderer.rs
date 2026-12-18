@@ -35,6 +35,25 @@ const JUMP_AIR_END: f64 = 1.1;
 const JUMP_HEIGHT: f64 = 80.0;
 /// Assets are packed at 2x AI-upscaled resolution and rendered at 1x logical size for crispness.
 const SPRITE_SCALE: f32 = 2.0;
+const INPUT_PAD_X: i32 = 40;
+const INPUT_PAD_TOP: i32 = 48;
+const INPUT_PAD_BOTTOM: i32 = 24;
+
+pub fn input_regions_changed_significantly(
+    prev: &[(i32, i32, i32, i32)],
+    next: &[(i32, i32, i32, i32)],
+    threshold: i32,
+) -> bool {
+    if prev.len() != next.len() {
+        return true;
+    }
+    prev.iter().zip(next.iter()).any(|(a, b)| {
+        (a.0 - b.0).abs() >= threshold
+            || (a.1 - b.1).abs() >= threshold
+            || (a.2 - b.2).abs() >= threshold
+            || (a.3 - b.3).abs() >= threshold
+    })
+}
 
 fn processing_for_theme(theme: AccentTheme) -> SpriteProcessing {
     match theme {
@@ -97,6 +116,12 @@ pub struct SpriteDraw {
     pub hover: f32,
     pub jump: f32,
     pub hoop_frame_count: usize,
+}
+
+enum SpriteResolution {
+    Frame(SpriteDraw),
+    Hidden,
+    KeepPrevious,
 }
 
 pub struct RobotApp {
@@ -193,8 +218,10 @@ impl RobotApp {
             should_quit: false,
         };
         let _ = app.process_effects(init_fx);
+        let _ = app.assets.get_animation("idle");
+        let _ = app.assets.get_animation("face_blink");
         let now = app.now_secs();
-        app.current_sprite = app.resolve_sprite(now);
+        app.refresh_sprite(now);
         app
     }
 
@@ -222,12 +249,11 @@ impl RobotApp {
 
     pub fn input_regions(&self) -> Vec<(i32, i32, i32, i32)> {
         let origin = self.robot_origin();
-        let mut rects = vec![(
-            origin.x.round() as i32,
-            origin.y.round() as i32,
-            W as i32,
-            H as i32,
-        )];
+        let x = (origin.x.round() as i32 - INPUT_PAD_X).max(0);
+        let y = (origin.y.round() as i32 - INPUT_PAD_TOP).max(0);
+        let w = W as i32 + INPUT_PAD_X * 2;
+        let h = H as i32 + INPUT_PAD_TOP + INPUT_PAD_BOTTOM;
+        let mut rects = vec![(x, y, w, h)];
         if let Some(ov_rect) = self.overlay.rect(origin, self.fullscreen_overlay) {
             rects.push(ov_rect);
         }
@@ -315,7 +341,7 @@ impl RobotApp {
                         self.bot.physics.vx = 0.0;
                         self.bot.physics.vy = 0.0;
                     }
-                    self.current_sprite = self.resolve_sprite(now);
+                    self.refresh_sprite(now);
                     return Task::batch(async_tasks);
                 }
 
@@ -512,7 +538,7 @@ impl RobotApp {
             }
         }
 
-        self.current_sprite = self.resolve_sprite(now);
+        self.refresh_sprite(now);
         Task::batch(async_tasks)
     }
 
@@ -922,7 +948,7 @@ impl RobotApp {
         let frame = &frames[clamped_idx];
         let (w, h) = (frame.width, frame.height);
 
-        if self.handle_cache.len() > 512 {
+        if self.handle_cache.len() > 1024 {
             let assets = &self.assets;
             self.handle_cache.retain(|(name, _), _| assets.is_cached(name));
         }
@@ -968,7 +994,15 @@ impl RobotApp {
         (p * (len - 1) as f64).floor() as usize
     }
 
-    fn resolve_sprite(&mut self, now: f64) -> Option<SpriteDraw> {
+    fn refresh_sprite(&mut self, now: f64) {
+        match self.resolve_sprite(now) {
+            SpriteResolution::Frame(draw) => self.current_sprite = Some(draw),
+            SpriteResolution::Hidden => self.current_sprite = None,
+            SpriteResolution::KeepPrevious => {}
+        }
+    }
+
+    fn resolve_sprite(&mut self, now: f64) -> SpriteResolution {
         let t = (now - self.bot.action_start).max(0.0);
         let mut offx = 0.0_f32;
         let mut offy = 0.0_f32;
@@ -977,7 +1011,7 @@ impl RobotApp {
         let flip_h = false;
 
         if matches!(self.bot.action, ActionState::Teleport { .. }) && t > 0.4 && t < 0.8 {
-            return None;
+            return SpriteResolution::Hidden;
         }
 
         let (anim_name, idx): (String, usize) = match &self.bot.action {
@@ -1137,14 +1171,17 @@ impl RobotApp {
         } else {
             "idle".to_string()
         };
-        let (handle, width, height) = self.get_frame_handle(&anim_key, idx, flip_h)?;
+        let (handle, width, height) = match self.get_frame_handle(&anim_key, idx, flip_h) {
+            Some(frame) => frame,
+            None => return SpriteResolution::KeepPrevious,
+        };
         let hoop_frame_count = self
             .assets
             .animation_meta("g_hoop")
             .map(|m| m.frames.len())
             .unwrap_or(48);
 
-        Some(SpriteDraw {
+        SpriteResolution::Frame(SpriteDraw {
             handle,
             width,
             height,
@@ -1478,5 +1515,31 @@ mod tests {
         let src = vec![255, 0, 0, 255, 0, 0, 255, 128];
         let flipped = flip_rgba_horizontal(2, 1, &src);
         assert_eq!(flipped, vec![0, 0, 255, 128, 255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn test_input_region_throttling_threshold() {
+        let base = vec![(100, 200, 400, 442)];
+        // 1..5px movement must be ignored to avoid per-tick wl_surface.commit spam
+        assert!(!input_regions_changed_significantly(
+            &base,
+            &[(105, 204, 400, 442)],
+            6,
+        ));
+        // >= 6px movement must update input region
+        assert!(input_regions_changed_significantly(
+            &base,
+            &[(106, 200, 400, 442)],
+            6,
+        ));
+        assert!(input_regions_changed_significantly(
+            &base,
+            &[(100, 206, 400, 442)],
+            6,
+        ));
+        // Opening or closing a menu/dialog must always update immediately
+        let with_menu = vec![(100, 200, 400, 442), (510, 200, 250, 356)];
+        assert!(input_regions_changed_significantly(&base, &with_menu, 6));
+        assert!(input_regions_changed_significantly(&with_menu, &base, 6));
     }
 }

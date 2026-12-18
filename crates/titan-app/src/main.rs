@@ -53,6 +53,10 @@ mod wayland_host {
     }
 
     pub fn run() -> iced_exwlshell::Result {
+        if std::env::var_os("ICED_PRESENT_MODE").is_none() {
+            std::env::set_var("ICED_PRESENT_MODE", "fifo");
+        }
+
         application(
             || {
                 let mut app = RobotApp::new(true);
@@ -71,7 +75,11 @@ mod wayland_host {
                     let mut tasks = vec![inner_task];
 
                     let rects = app.input_regions();
-                    if app.last_input_regions != rects {
+                    if crate::renderer::input_regions_changed_significantly(
+                        &app.last_input_regions,
+                        &rects,
+                        6,
+                    ) {
                         app.last_input_regions = rects.clone();
                         tasks.push(set_regions_task(rects));
                     }

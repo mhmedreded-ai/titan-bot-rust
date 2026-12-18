@@ -603,6 +603,13 @@ pub fn defringe_magenta_edges(width: u32, height: u32, rgba: &mut [u8]) {
         return;
     }
 
+    let has_magenta = rgba
+        .chunks_exact(4)
+        .any(|px| px[3] > 0 && is_magenta_fringe(px[0], px[1], px[2]));
+    if !has_magenta {
+        return;
+    }
+
     let orig = rgba.to_vec();
 
     for y in 0..h {
