@@ -1,0 +1,5 @@
+/target
+*.tmp
+/data
+/portable.txt
+.DS_Store

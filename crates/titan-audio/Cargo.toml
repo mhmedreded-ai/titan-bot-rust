@@ -1,0 +1,21 @@
+[package]
+name = "titan-audio"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+linux-speechd = ["dep:tts"]
+
+[dependencies]
+msedge-tts = "0.4"
+rand = "0.8"
+rand_chacha = "0.3"
+rodio = { version = "0.19", default-features = false, features = ["symphonia-mp3"] }
+thiserror = "2"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tts = "0.26"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tts = { version = "0.26", optional = true }

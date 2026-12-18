@@ -1,0 +1,33 @@
+# Maintainer: AI TITANS <contact@aititans.local>
+pkgname=titan-bot
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="AI TITANS desktop robot companion (portable Rust rewrite with Wayland/X11/Windows support)"
+arch=('x86_64')
+url="https://github.com/ai-titans/titan-bot"
+license=('MIT')
+depends=('alsa-lib' 'libxkbcommon' 'wayland' 'gcc-libs')
+makedepends=('cargo' 'pkgconf')
+optdepends=(
+    'espeak-ng: offline fallback text-to-speech'
+    'speech-dispatcher: system speech synthesis daemon (spd-say)'
+    'hyprland: global cursor tracking via Hyprland IPC'
+)
+source=()
+sha256sums=()
+
+build() {
+    cd "$startdir/../.."
+    export CARGO_TARGET_DIR="$srcdir/target"
+    cargo build --release --locked -p titan-app
+}
+
+check() {
+    cd "$startdir/../.."
+    export CARGO_TARGET_DIR="$srcdir/target"
+    cargo test --workspace --locked
+}
+
+package() {
+    install -Dm755 "$srcdir/target/release/titan-app" "$pkgdir/usr/bin/titan-bot"
+}

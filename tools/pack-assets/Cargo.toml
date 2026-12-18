@@ -1,0 +1,8 @@
+[package]
+name = "pack-assets"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64 = "0.22"
+zstd = "0.13"

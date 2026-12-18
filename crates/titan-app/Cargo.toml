@@ -1,0 +1,21 @@
+[package]
+name = "titan-app"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["wayland"]
+wayland = ["dep:iced_exwlshell"]
+
+[dependencies]
+chrono = "0.4"
+iced = { version = "0.14", features = ["canvas", "image", "tokio"] }
+open = "5"
+titan-assets = { path = "../titan-assets" }
+titan-audio = { path = "../titan-audio" }
+titan-core = { path = "../titan-core" }
+titan-platform = { path = "../titan-platform" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced_exwlshell = { version = "0.21", optional = true }

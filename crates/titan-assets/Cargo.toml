@@ -1,0 +1,14 @@
+[package]
+name = "titan-assets"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = ["embed-assets"]
+embed-assets = []
+
+[dependencies]
+lru = "0.12"
+png = "0.17"
+thiserror = "2"
+zstd = "0.13"
