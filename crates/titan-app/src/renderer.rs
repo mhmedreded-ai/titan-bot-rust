@@ -33,6 +33,8 @@ use crate::ui::{self, ActiveOverlay};
 const JUMP_AIR_START: f64 = 0.3;
 const JUMP_AIR_END: f64 = 1.1;
 const JUMP_HEIGHT: f64 = 80.0;
+/// Assets are packed at 2x AI-upscaled resolution and rendered at 1x logical size for crispness.
+const SPRITE_SCALE: f32 = 2.0;
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -1337,8 +1339,8 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
                     fx::draw_hoop(
                         &mut frame,
                         self.origin,
-                        sp.width,
-                        sp.height,
+                        (sp.width as f32 / SPRITE_SCALE).round() as u32,
+                        (sp.height as f32 / SPRITE_SCALE).round() as u32,
                         sp.hoop_frame_count,
                         t,
                         false,
@@ -1363,8 +1365,8 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
         }
 
         if let Some(sp) = &self.sprite {
-            let sw = sp.width as f32;
-            let sh = sp.height as f32;
+            let sw = sp.width as f32 / SPRITE_SCALE;
+            let sh = sp.height as f32 / SPRITE_SCALE;
             let anchor_x = self.origin.x + W * 0.5 + sp.offx;
             let anchor_y = self.origin.y + H - sp.hover - sp.jump + sp.offy;
             let dest = Rectangle::new(
@@ -1385,8 +1387,8 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
                     fx::draw_hoop(
                         &mut frame,
                         self.origin,
-                        sp.width,
-                        sp.height,
+                        (sp.width as f32 / SPRITE_SCALE).round() as u32,
+                        (sp.height as f32 / SPRITE_SCALE).round() as u32,
                         sp.hoop_frame_count,
                         t,
                         true,

@@ -91,7 +91,7 @@ impl Default for SpriteProcessing {
             contrast: 1.12,
             vibrance: 1.28,
             hue_shift_deg: 0.0,
-            smooth_edges: true,
+            smooth_edges: false,
         }
     }
 }
@@ -647,13 +647,13 @@ mod tests {
         assert!(!store.is_cached("wave"));
         assert!(store.is_cached("dance"));
 
-        // With a 14 MB budget, multiple animations fit and the oldest gets evicted once exceeded.
-        let mut store2 = AssetStore::from_embedded(14 * 1024 * 1024).expect("load embedded pak");
-        let _ = store2.get_animation("idle").unwrap(); // ~5.96 MB
-        let _ = store2.get_animation("down").unwrap(); // ~5.96 MB -> ~11.9 MB (both fit)
+        // With a 55 MB budget, two 2x animations (~23.8 MB each) fit and the oldest gets evicted on the 3rd.
+        let mut store2 = AssetStore::from_embedded(55 * 1024 * 1024).expect("load embedded pak");
+        let _ = store2.get_animation("idle").unwrap(); // ~23.8 MB
+        let _ = store2.get_animation("down").unwrap(); // ~23.8 MB -> ~47.7 MB (both fit)
         assert!(store2.is_cached("idle"));
         assert!(store2.is_cached("down"));
-        let _ = store2.get_animation("up").unwrap(); // ~5.96 MB -> would be ~17.9 MB -> evicts idle
+        let _ = store2.get_animation("up").unwrap(); // ~23.8 MB -> would be ~71.5 MB -> evicts idle
         assert!(!store2.is_cached("idle"));
         assert!(store2.is_cached("down"));
         assert!(store2.is_cached("up"));

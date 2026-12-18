@@ -70,7 +70,18 @@ fn parse_anim_line(line: &str) -> Option<(String, Vec<String>)> {
     Some((name, b64_items))
 }
 
+fn parse_from_dir_arg() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--from-dir" {
+            return args.next().map(std::path::PathBuf::from);
+        }
+    }
+    None
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let from_dir = parse_from_dir_arg();
     let source_path = Path::new("AI_TITANS_BOT.py");
     let out_dir = Path::new("assets");
     fs::create_dir_all(out_dir)?;
@@ -106,9 +117,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut raw_blob = Vec::new();
         let mut frame_entries = Vec::with_capacity(b64_frames.len());
         for (fi, b64) in b64_frames.iter().enumerate() {
-            let png_bytes = BASE64
-                .decode(b64.as_bytes())
-                .map_err(|e| format!("base64 error in {name}[{fi}]: {e}"))?;
+            let png_bytes = if let Some(ref dir) = from_dir {
+                let frame_path = dir.join(&name).join(format!("{fi:04}.png"));
+                fs::read(&frame_path)
+                    .map_err(|e| format!("failed to read {}: {e}", frame_path.display()))?
+            } else {
+                BASE64
+                    .decode(b64.as_bytes())
+                    .map_err(|e| format!("base64 error in {name}[{fi}]: {e}"))?
+            };
             let (width, height) = parse_png_dimensions(&png_bytes)
                 .map_err(|e| format!("PNG error in {name}[{fi}]: {e}"))?;
 
