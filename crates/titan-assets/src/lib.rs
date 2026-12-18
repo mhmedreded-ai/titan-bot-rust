@@ -465,6 +465,131 @@ pub fn heal_narrow_vertical_slits(width: u32, height: u32, rgba: &mut [u8]) {
     }
 }
 
+#[inline]
+fn magenta_excess(r: u8, g: u8, b: u8) -> i32 {
+    (r.min(b) as i32) - (g as i32)
+}
+
+#[inline]
+fn is_magenta_fringe(r: u8, g: u8, b: u8) -> bool {
+    magenta_excess(r, g, b) >= 14 && (r as i32 - b as i32) <= 32
+}
+
+fn avg_clean_opaque_neighbor(
+    orig: &[u8],
+    w: usize,
+    h: usize,
+    x: usize,
+    y: usize,
+    radius: isize,
+) -> Option<(u8, u8, u8)> {
+    let mut sum_r = 0u32;
+    let mut sum_g = 0u32;
+    let mut sum_b = 0u32;
+    let mut count = 0u32;
+    for dy in -radius..=radius {
+        let ny = y as isize + dy;
+        if ny < 0 || ny >= h as isize {
+            continue;
+        }
+        for dx in -radius..=radius {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let nx = x as isize + dx;
+            if nx < 0 || nx >= w as isize {
+                continue;
+            }
+            let p = ((ny as usize) * w + (nx as usize)) * 4;
+            let na = orig[p + 3];
+            if na >= 220 && !is_magenta_fringe(orig[p], orig[p + 1], orig[p + 2]) {
+                sum_r += orig[p] as u32;
+                sum_g += orig[p + 1] as u32;
+                sum_b += orig[p + 2] as u32;
+                count += 1;
+            }
+        }
+    }
+    if count > 0 {
+        Some((
+            (sum_r / count) as u8,
+            (sum_g / count) as u8,
+            (sum_b / count) as u8,
+        ))
+    } else {
+        None
+    }
+}
+
+/// Remove residual `#ff00ff` chroma-key fringe/spill around sprite edges without affecting
+/// interior artwork or downstream `Purple` accent hue shifts.
+pub fn defringe_magenta_edges(width: u32, height: u32, rgba: &mut [u8]) {
+    let w = width as usize;
+    let h = height as usize;
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return;
+    }
+
+    let orig = rgba.to_vec();
+
+    for y in 0..h {
+        for x in 0..w {
+            let idx = y * w + x;
+            let p = idx * 4;
+            let (r, g, b, orig_a) = (orig[p], orig[p + 1], orig[p + 2], orig[p + 3]);
+            if orig_a == 0 || !is_magenta_fringe(r, g, b) {
+                continue;
+            }
+
+            let mut is_edge = orig_a < 255 || x < 2 || x + 2 >= w || y < 2 || y + 2 >= h;
+            if !is_edge {
+                'edge_check: for dy in -2isize..=2 {
+                    let ny = (y as isize + dy) as usize;
+                    for dx in -2isize..=2 {
+                        let nx = (x as isize + dx) as usize;
+                        if orig[(ny * w + nx) * 4 + 3] < 128 {
+                            is_edge = true;
+                            break 'edge_check;
+                        }
+                    }
+                }
+            }
+            if !is_edge {
+                continue;
+            }
+
+            let excess = magenta_excess(r, g, b);
+            let clean_neighbor = avg_clean_opaque_neighbor(&orig, w, h, x, y, 1)
+                .or_else(|| avg_clean_opaque_neighbor(&orig, w, h, x, y, 2));
+
+            if orig_a < 220 {
+                if excess >= 40 && orig_a < 180 {
+                    rgba[p + 3] = 0;
+                } else if let Some((ar, ag, ab)) = clean_neighbor {
+                    rgba[p] = ar;
+                    rgba[p + 1] = ag;
+                    rgba[p + 2] = ab;
+                    if excess >= 40 {
+                        rgba[p + 3] = ((orig_a as u16) / 2) as u8;
+                    }
+                } else if excess >= 40 {
+                    rgba[p + 3] = 0;
+                } else {
+                    rgba[p] = r.min(g);
+                    rgba[p + 2] = b.min(g);
+                }
+            } else if let Some((ar, ag, ab)) = clean_neighbor {
+                rgba[p] = ar;
+                rgba[p + 1] = ag;
+                rgba[p + 2] = ab;
+            } else {
+                rgba[p] = r.min(g);
+                rgba[p + 2] = b.min(g);
+            }
+        }
+    }
+}
+
 pub fn post_process_rgba(width: u32, height: u32, rgba: &mut [u8], proc_cfg: SpriteProcessing) {
     let w = width as usize;
     let h = height as usize;
@@ -473,6 +598,7 @@ pub fn post_process_rgba(width: u32, height: u32, rgba: &mut [u8], proc_cfg: Spr
     }
 
     heal_narrow_vertical_slits(width, height, rgba);
+    defringe_magenta_edges(width, height, rgba);
 
     // Pass A: Vibrance, contrast, and selective cyan/blue accent hue-shift on visible pixels.
     for px in rgba.chunks_exact_mut(4) {
@@ -779,5 +905,119 @@ mod tests {
         let w0 = f0.width as usize;
         assert_eq!(f0.rgba[(270 * w0 + 94) * 4 + 3], 255);
         assert_eq!(f0.rgba[(270 * w0 + 202) * 4 + 3], 255);
+    }
+
+    #[test]
+    fn test_magenta_defringe_preserves_interior_and_purple_theme() {
+        // 7x7 image with 1px transparent border around a 5x5 core:
+        // - (0, 1): semi-transparent #ff00ff outer halo (255, 6, 255, 50) -> alpha stripped to 0
+        // - (1, 1): opaque magenta-spilled edge pixel (200, 120, 220, 240) adjacent to neutral white -> despilled
+        // - (3, 3): interior opaque magenta pixel (>2px from transparency) -> preserved untouched
+        // - (5, 1): opaque cyan edge pixel (0, 220, 255, 255) under Purple theme (+85 deg) -> becomes vibrant purple
+        let w = 7u32;
+        let h = 7u32;
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for y in 1..=5 {
+            for x in 1..=5 {
+                let p = (y * w as usize + x) * 4;
+                rgba[p] = 230;
+                rgba[p + 1] = 230;
+                rgba[p + 2] = 230;
+                rgba[p + 3] = 255;
+            }
+        }
+        // Semi-transparent #ff00ff outer halo
+        let halo_p = (1 * w as usize + 0) * 4;
+        rgba[halo_p] = 255;
+        rgba[halo_p + 1] = 6;
+        rgba[halo_p + 2] = 255;
+        rgba[halo_p + 3] = 50;
+
+        // Opaque magenta-spilled border pixel
+        let border_p = (1 * w as usize + 1) * 4;
+        rgba[border_p] = 200;
+        rgba[border_p + 1] = 120;
+        rgba[border_p + 2] = 220;
+        rgba[border_p + 3] = 240;
+
+        // Interior magenta pixel (>2px away from any alpha < 128 and >2px from image boundary)
+        let mut interior_rgba = vec![0u8; 9 * 9 * 4];
+        for y in 1..=7 {
+            for x in 1..=7 {
+                let p = (y * 9 + x) * 4;
+                interior_rgba[p] = 230;
+                interior_rgba[p + 1] = 230;
+                interior_rgba[p + 2] = 230;
+                interior_rgba[p + 3] = 255;
+            }
+        }
+        let center_p = (4 * 9 + 4) * 4;
+        interior_rgba[center_p] = 210;
+        interior_rgba[center_p + 1] = 80;
+        interior_rgba[center_p + 2] = 210;
+        interior_rgba[center_p + 3] = 255;
+        defringe_magenta_edges(9, 9, &mut interior_rgba);
+        assert_eq!(interior_rgba[center_p], 210);
+        assert_eq!(interior_rgba[center_p + 1], 80);
+        assert_eq!(interior_rgba[center_p + 2], 210);
+        assert_eq!(interior_rgba[center_p + 3], 255);
+
+        // Cyan edge pixel under Purple theme
+        let cyan_p = (1 * w as usize + 5) * 4;
+        rgba[cyan_p] = 0;
+        rgba[cyan_p + 1] = 220;
+        rgba[cyan_p + 2] = 255;
+        rgba[cyan_p + 3] = 255;
+
+        post_process_rgba(
+            w,
+            h,
+            &mut rgba,
+            SpriteProcessing {
+                hue_shift_deg: 85.0,
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(rgba[halo_p + 3], 0, "semi-transparent magenta halo must be stripped");
+        assert!(
+            !is_magenta_fringe(rgba[border_p], rgba[border_p + 1], rgba[border_p + 2]),
+            "border pixel must be despilled, got {:?}",
+            &rgba[border_p..border_p + 4]
+        );
+        assert!(
+            rgba[cyan_p] > rgba[cyan_p + 1] && rgba[cyan_p + 2] > rgba[cyan_p + 1],
+            "Purple accent theme must keep cyan edge shifted to purple, got {:?}",
+            &rgba[cyan_p..cyan_p + 4]
+        );
+
+        // Real embedded asset check across Cyan and Gold themes
+        for hue_shift_deg in [0.0, -145.0] {
+            let mut store =
+                AssetStore::from_embedded(DEFAULT_BUDGET_BYTES).expect("load embedded pak");
+            store.set_processing(SpriteProcessing {
+                hue_shift_deg,
+                ..Default::default()
+            });
+            for (anim, idx_fn) in [
+                ("idle", (|len: usize| len / 2) as fn(usize) -> usize),
+                ("sleep_breath", (|_| 0) as fn(usize) -> usize),
+            ] {
+                let frames = store.get_animation(anim).expect("decode anim");
+                let frame = &frames[idx_fn(frames.len())];
+                let strong_semi_mag = frame
+                    .rgba
+                    .chunks_exact(4)
+                    .filter(|px| {
+                        let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
+                        a > 0 && a < 180 && is_magenta_fringe(r, g, b) && magenta_excess(r, g, b) >= 40
+                    })
+                    .count();
+                assert_eq!(
+                    strong_semi_mag, 0,
+                    "animation {anim} (hue={hue_shift_deg}) still had {strong_semi_mag} semi-transparent strong magenta halo pixels"
+                );
+            }
+        }
     }
 }
