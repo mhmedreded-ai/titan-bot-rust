@@ -72,11 +72,11 @@ impl AccentTheme {
 
     pub fn accent_rgb8(self) -> (u8, u8, u8) {
         match self {
-            Self::Cyan => (0x00, 0xD8, 0xFF),
-            Self::Purple => (0xB2, 0x6B, 0xFF),
-            Self::Red => (0xFF, 0x4D, 0x6D),
-            Self::Green => (0x3D, 0xF5, 0x8C),
-            Self::Gold => (0xFF, 0xC8, 0x3D),
+            Self::Cyan => (0x00, 0xDF, 0xFF),
+            Self::Purple => (0x9D, 0x5C, 0xFF),
+            Self::Red => (0xFF, 0x2E, 0x4C),
+            Self::Green => (0x1E, 0xF2, 0x7A),
+            Self::Gold => (0xFF, 0xBE, 0x2E),
         }
     }
 }

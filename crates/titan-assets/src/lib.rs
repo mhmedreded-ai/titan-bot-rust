@@ -78,20 +78,93 @@ impl AssetSource {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AccentStyle {
+    /// Target center hue in degrees [0, 360) for remapped cyan/blue accents.
+    pub target_hue_deg: f32,
+    /// Saturation multiplier applied to true accent pixels.
+    pub sat_scale: f32,
+    /// Luminance multiplier applied to true accent pixels (e.g. slightly deeper for Red).
+    pub lum_scale: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpriteProcessing {
     pub contrast: f32,
     pub vibrance: f32,
     pub hue_shift_deg: f32,
+    pub accent_style: Option<AccentStyle>,
+    pub oled_shadow_crush: f32,
+    pub oled_s_curve: f32,
     pub smooth_edges: bool,
 }
 
 impl Default for SpriteProcessing {
     fn default() -> Self {
         Self {
-            contrast: 1.12,
-            vibrance: 1.28,
+            contrast: 1.06,
+            vibrance: 1.24,
             hue_shift_deg: 0.0,
+            accent_style: None,
+            oled_shadow_crush: 0.035,
+            oled_s_curve: 0.24,
             smooth_edges: false,
+        }
+    }
+}
+
+impl SpriteProcessing {
+    pub fn cyan() -> Self {
+        Self {
+            accent_style: Some(AccentStyle {
+                target_hue_deg: 192.0,
+                sat_scale: 1.08,
+                lum_scale: 1.00,
+            }),
+            ..Default::default()
+        }
+    }
+
+    pub fn purple() -> Self {
+        Self {
+            accent_style: Some(AccentStyle {
+                target_hue_deg: 268.0,
+                sat_scale: 1.12,
+                lum_scale: 0.96,
+            }),
+            ..Default::default()
+        }
+    }
+
+    pub fn red() -> Self {
+        Self {
+            accent_style: Some(AccentStyle {
+                target_hue_deg: 356.0,
+                sat_scale: 1.18,
+                lum_scale: 0.90,
+            }),
+            ..Default::default()
+        }
+    }
+
+    pub fn green() -> Self {
+        Self {
+            accent_style: Some(AccentStyle {
+                target_hue_deg: 142.0,
+                sat_scale: 1.12,
+                lum_scale: 0.98,
+            }),
+            ..Default::default()
+        }
+    }
+
+    pub fn gold() -> Self {
+        Self {
+            accent_style: Some(AccentStyle {
+                target_hue_deg: 43.0,
+                sat_scale: 1.15,
+                lum_scale: 1.02,
+            }),
+            ..Default::default()
         }
     }
 }
@@ -590,7 +663,17 @@ pub fn defringe_magenta_edges(width: u32, height: u32, rgba: &mut [u8]) {
     }
 }
 
+#[inline]
+fn oled_tone_curve(v: f32, shadow_crush: f32, s_curve: f32) -> f32 {
+    let crush = shadow_crush.clamp(0.0, 0.25);
+    let c = ((v - crush) / (1.0 - crush)).clamp(0.0, 1.0);
+    let smooth = c * c * (3.0 - 2.0 * c);
+    (c + (smooth - c) * s_curve.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+}
+
 pub fn post_process_rgba(width: u32, height: u32, rgba: &mut [u8], proc_cfg: SpriteProcessing) {
+    const BASE_CYAN_HUE: f32 = 192.0;
+
     let w = width as usize;
     let h = height as usize;
     if w == 0 || h == 0 || rgba.len() < w * h * 4 {
@@ -600,7 +683,7 @@ pub fn post_process_rgba(width: u32, height: u32, rgba: &mut [u8], proc_cfg: Spr
     heal_narrow_vertical_slits(width, height, rgba);
     defringe_magenta_edges(width, height, rgba);
 
-    // Pass A: Vibrance, contrast, and selective cyan/blue accent hue-shift on visible pixels.
+    // Pass A: Strict neutral-preserving accent recoloring, chromatic vibrance, and OLED contrast.
     for px in rgba.chunks_exact_mut(4) {
         if px[3] == 0 {
             continue;
@@ -609,15 +692,39 @@ pub fn post_process_rgba(width: u32, height: u32, rgba: &mut [u8], proc_cfg: Spr
         let g = px[1] as f32 / 255.0;
         let b = px[2] as f32 / 255.0;
 
-        let (mut hue, mut sat, lum) = rgb_to_hsl(r, g, b);
-        if proc_cfg.hue_shift_deg.abs() > 0.1 && sat >= 0.20 && (155.0..=245.0).contains(&hue) {
-            hue = (hue + proc_cfg.hue_shift_deg).rem_euclid(360.0);
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let chroma = max - min;
+        let hsv_sat = if max > 1e-6 { chroma / max } else { 0.0 };
+
+        let (mut hue, mut sat, mut lum) = rgb_to_hsl(r, g, b);
+        let is_true_accent = (162.0..=230.0).contains(&hue) && chroma >= 0.18 && hsv_sat >= 0.22;
+
+        if is_true_accent {
+            if let Some(style) = proc_cfg.accent_style {
+                hue = (style.target_hue_deg + (hue - BASE_CYAN_HUE) * 0.45).rem_euclid(360.0);
+                sat = (sat * style.sat_scale).clamp(0.0, 1.0);
+                lum = (lum * style.lum_scale).clamp(0.0, 1.0);
+            } else if proc_cfg.hue_shift_deg.abs() > 0.1 {
+                hue = (hue + proc_cfg.hue_shift_deg).rem_euclid(360.0);
+            }
+            if (proc_cfg.vibrance - 1.0).abs() > 0.001 && sat > 0.01 {
+                let boost = 1.0 + (proc_cfg.vibrance - 1.0) * (1.0 - sat);
+                sat = (sat * boost).clamp(0.0, 1.0);
+            }
+        } else if chroma >= 0.12 {
+            // Non-accent chromatic artwork (e.g. balloons, basketball, fireworks): gentle vibrance only.
+            if (proc_cfg.vibrance - 1.0).abs() > 0.001 && sat > 0.01 {
+                let boost = 1.0 + (proc_cfg.vibrance - 1.0) * 0.75 * (1.0 - sat);
+                sat = (sat * boost).clamp(0.0, 1.0);
+            }
         }
-        if (proc_cfg.vibrance - 1.0).abs() > 0.001 && sat > 0.01 {
-            let boost = 1.0 + (proc_cfg.vibrance - 1.0) * (1.0 - sat);
-            sat = (sat * boost).clamp(0.0, 1.0);
-        }
+
         let (mut rr, mut gg, mut bb) = hsl_to_rgb(hue, sat, lum);
+        rr = oled_tone_curve(rr, proc_cfg.oled_shadow_crush, proc_cfg.oled_s_curve);
+        gg = oled_tone_curve(gg, proc_cfg.oled_shadow_crush, proc_cfg.oled_s_curve);
+        bb = oled_tone_curve(bb, proc_cfg.oled_shadow_crush, proc_cfg.oled_s_curve);
+
         if (proc_cfg.contrast - 1.0).abs() > 0.001 {
             rr = ((rr - 0.5) * proc_cfg.contrast + 0.5).clamp(0.0, 1.0);
             gg = ((gg - 0.5) * proc_cfg.contrast + 0.5).clamp(0.0, 1.0);
@@ -1018,6 +1125,72 @@ mod tests {
                     "animation {anim} (hue={hue_shift_deg}) still had {strong_semi_mag} semi-transparent strong magenta halo pixels"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_all_five_themes_strict_neutral_and_tuned_accents() {
+        let presets: [(&str, SpriteProcessing, fn(f32) -> bool); 5] = [
+            ("Cyan", SpriteProcessing::cyan(), |h| (175.0..=210.0).contains(&h)),
+            ("Purple", SpriteProcessing::purple(), |h| (250.0..=285.0).contains(&h)),
+            ("Red", SpriteProcessing::red(), |h| h >= 340.0 || h <= 15.0),
+            ("Green", SpriteProcessing::green(), |h| (125.0..=160.0).contains(&h)),
+            ("Gold", SpriteProcessing::gold(), |h| (32.0..=54.0).contains(&h)),
+        ];
+
+        for (name, cfg, hue_ok) in presets {
+            // 4x1 synthetic buffer:
+            // [0] pure white (240, 240, 240)
+            // [1] cool white shell (244, 252, 253)
+            // [2] dark metallic armor (40, 42, 46)
+            // [3] true cyan accent (0, 220, 255)
+            let mut rgba = vec![
+                240, 240, 240, 255,
+                244, 252, 253, 255,
+                40, 42, 46, 255,
+                0, 220, 255, 255,
+            ];
+            post_process_rgba(4, 1, &mut rgba, cfg);
+
+            // 1. Pure white stays strictly neutral & crisp
+            let (wr, wg, wb) = (rgba[0], rgba[1], rgba[2]);
+            assert_eq!(wr, wg, "{name}: pure white R!=G ({wr}, {wg}, {wb})");
+            assert_eq!(wg, wb, "{name}: pure white G!=B ({wr}, {wg}, {wb})");
+            assert!(wr >= 235, "{name}: pure white should stay crisp >=235, got {wr}");
+
+            // 2. Cool white shell stays near-neutral without unwanted tint bleed
+            let (cr, cg, cb) = (rgba[4], rgba[5], rgba[6]);
+            let c_spread = cr.max(cg).max(cb) - cr.min(cg).min(cb);
+            assert!(
+                c_spread <= 12,
+                "{name}: cool white shell gained tint spread={c_spread}: ({cr}, {cg}, {cb})"
+            );
+
+            // 3. Dark metallic armor stays neutral and gets OLED shadow crush
+            let (dr, dg, db) = (rgba[8], rgba[9], rgba[10]);
+            let d_spread = dr.max(dg).max(db) - dr.min(dg).min(db);
+            assert!(
+                d_spread <= 10,
+                "{name}: dark armor gained tint spread={d_spread}: ({dr}, {dg}, {db})"
+            );
+            assert!(
+                dr < 40,
+                "{name}: dark armor should have deeper OLED black (<40), got ({dr}, {dg}, {db})"
+            );
+
+            // 4. True cyan accent shifts to intended theme hue with high saturation
+            let (ar, ag, ab) = (rgba[12] as f32 / 255.0, rgba[13] as f32 / 255.0, rgba[14] as f32 / 255.0);
+            let (hue, sat, _) = rgb_to_hsl(ar, ag, ab);
+            assert!(
+                hue_ok(hue),
+                "{name}: accent hue {hue:.1} out of expected range (rgb={:?})",
+                &rgba[12..15]
+            );
+            assert!(
+                sat >= 0.75,
+                "{name}: accent saturation {sat:.2} too low (rgb={:?})",
+                &rgba[12..15]
+            );
         }
     }
 }

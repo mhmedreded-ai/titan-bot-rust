@@ -74,11 +74,15 @@ pub fn card_position(origin: Point, fullscreen_overlay: bool) -> Point {
     }
 }
 
-fn header_bar<'a>(title: impl Into<String>, extra_btn: Option<Element<'a, AppEvent>>) -> Element<'a, AppEvent> {
+fn header_bar<'a>(
+    title: impl Into<String>,
+    accent: Color,
+    extra_btn: Option<Element<'a, AppEvent>>,
+) -> Element<'a, AppEvent> {
     let mut r = row![
         text(title.into())
             .size(14)
-            .color(Color::from_rgb8(0x00, 0xD8, 0xFF))
+            .color(accent)
             .shaping(text::Shaping::Advanced)
             .width(Length::Fill),
     ]
@@ -105,7 +109,7 @@ fn header_bar<'a>(title: impl Into<String>, extra_btn: Option<Element<'a, AppEve
     r.into()
 }
 
-fn action_button<'a>(label: &'a str, msg: AppEvent) -> Element<'a, AppEvent> {
+fn action_button<'a>(label: &'a str, msg: AppEvent, accent: Color) -> Element<'a, AppEvent> {
     button(
         text(label)
             .size(13)
@@ -113,8 +117,8 @@ fn action_button<'a>(label: &'a str, msg: AppEvent) -> Element<'a, AppEvent> {
             .shaping(text::Shaping::Advanced),
     )
     .padding([5, 10])
-    .style(|_, _| button::Style {
-        background: Some(Color::from_rgb8(0x00, 0xD8, 0xFF).into()),
+    .style(move |_, _| button::Style {
+        background: Some(accent.into()),
         border: Border {
             radius: 5.0.into(),
             ..Default::default()
@@ -140,7 +144,7 @@ pub fn view_overlay<'a>(
         ActiveOverlay::ContextMenu => Some(menu::view_context_menu(bot, origin, fullscreen_overlay)),
         ActiveOverlay::Assistant { input } => {
             let content = column![
-                header_bar("💬 Titan Assistant", None),
+                header_bar("💬 Titan Assistant", accent, None),
                 rule::horizontal(1),
                 text("Ask anything / اسأل أي سؤال (help = commands)")
                     .size(12)
@@ -152,8 +156,8 @@ pub fn view_overlay<'a>(
                     .padding(7)
                     .size(13),
                 row![
-                    action_button("Run", AppEvent::AssistantSubmit),
-                    action_button("Help", AppEvent::AssistantHelp),
+                    action_button("Run", AppEvent::AssistantSubmit, accent),
+                    action_button("Help", AppEvent::AssistantHelp, accent),
                 ]
                 .spacing(8),
                 text("Examples: weather Cairo · ask الذكاء الاصطناعي · calc 2*(3+4) · remind 10 water · play")
@@ -204,7 +208,7 @@ pub fn view_overlay<'a>(
             }
 
             let mut content = column![
-                header_bar("📝 AI TITANS - Tasks", None),
+                header_bar("📝 AI TITANS - Tasks", accent, None),
                 rule::horizontal(1),
                 text_input("Task title", title_input)
                     .on_input(AppEvent::TaskTitleInput)
@@ -218,7 +222,7 @@ pub fn view_overlay<'a>(
                         .padding(5)
                         .size(12)
                         .width(Length::Fill),
-                    action_button("Add", AppEvent::TaskAdd),
+                    action_button("Add", AppEvent::TaskAdd, accent),
                 ]
                 .spacing(6),
             ]
@@ -238,7 +242,7 @@ pub fn view_overlay<'a>(
         }
         ActiveOverlay::AskName { input } => {
             let content = column![
-                header_bar("👋 AI TITANS", None),
+                header_bar("👋 AI TITANS", accent, None),
                 rule::horizontal(1),
                 text("أنا Titan 👋  اسمك إيه؟ / What's your name?")
                     .size(13)
@@ -249,7 +253,7 @@ pub fn view_overlay<'a>(
                     .on_submit(AppEvent::AskNameSubmit)
                     .padding(7)
                     .size(13),
-                action_button("تمام / Save", AppEvent::AskNameSubmit),
+                action_button("تمام / Save", AppEvent::AskNameSubmit, accent),
             ]
             .spacing(10);
 
@@ -258,8 +262,8 @@ pub fn view_overlay<'a>(
         ActiveOverlay::SpeechCard { title, body } => {
             let read_btn = button(text("Read").size(12).color(Color::from_rgb8(0x04, 0x10, 0x1C)))
                 .padding([3, 8])
-                .style(|_, _| button::Style {
-                    background: Some(Color::from_rgb8(0x00, 0xD8, 0xFF).into()),
+                .style(move |_, _| button::Style {
+                    background: Some(accent.into()),
                     border: Border {
                         radius: 4.0.into(),
                         ..Default::default()
@@ -269,7 +273,7 @@ pub fn view_overlay<'a>(
                 .on_press(AppEvent::ReadCard);
 
             let content = column![
-                header_bar(title.as_str(), Some(read_btn.into())),
+                header_bar(title.as_str(), accent, Some(read_btn.into())),
                 rule::horizontal(1),
                 scrollable(
                     text(body.as_str())

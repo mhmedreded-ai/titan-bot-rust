@@ -59,7 +59,7 @@ pub fn menu_rect(origin: Point, fullscreen_overlay: bool) -> (i32, i32, i32, i32
     )
 }
 
-fn menu_btn<'a>(label: impl Into<String>, action: MenuAction) -> Element<'a, AppEvent> {
+fn menu_btn<'a>(label: impl Into<String>, action: MenuAction, accent: Color) -> Element<'a, AppEvent> {
     button(
         text(label.into())
             .size(13)
@@ -68,12 +68,12 @@ fn menu_btn<'a>(label: impl Into<String>, action: MenuAction) -> Element<'a, App
     )
     .width(Length::Fill)
     .padding([4, 8])
-    .style(|_, status| {
+    .style(move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         button::Style {
             background: Some(
                 if hovered {
-                    Color::from_rgb8(0x00, 0xD8, 0xFF)
+                    accent
                 } else {
                     Color::from_rgb8(0x0D, 0x1B, 0x2A)
                 }
@@ -115,10 +115,13 @@ pub fn view_context_menu<'a>(
         "😴 Sleep"
     };
 
+    let (ar, ag, ab) = bot.settings.accent_theme.accent_rgb8();
+    let accent = Color::from_rgb8(ar, ag, ab);
+
     let header = row![
         text("⚡ AI TITANS")
             .size(14)
-            .color(Color::from_rgb8(0x00, 0xD8, 0xFF))
+            .color(accent)
             .shaping(text::Shaping::Advanced)
             .width(Length::Fill),
         button(text("✕").size(12).color(Color::from_rgb8(0xE8, 0xFB, 0xFF)))
@@ -134,9 +137,6 @@ pub fn view_context_menu<'a>(
             .on_press(AppEvent::Menu(MenuAction::CloseMenu))
     ]
     .align_y(iced::Alignment::Center);
-
-    let (ar, ag, ab) = bot.settings.accent_theme.accent_rgb8();
-    let accent = Color::from_rgb8(ar, ag, ab);
 
     let theme_row = AccentTheme::ALL.into_iter().fold(
         row![].spacing(4),
@@ -177,9 +177,9 @@ pub fn view_context_menu<'a>(
 
     let items = scrollable(
         column![
-            menu_btn("💬 Assistant...", MenuAction::OpenAssistant),
-            menu_btn("📝 Tasks & reminders...", MenuAction::OpenTasks),
-            menu_btn("✏ Change my name...", MenuAction::OpenAskName),
+            menu_btn("💬 Assistant...", MenuAction::OpenAssistant, accent),
+            menu_btn("📝 Tasks & reminders...", MenuAction::OpenTasks, accent),
+            menu_btn("✏ Change my name...", MenuAction::OpenAskName, accent),
             rule::horizontal(1),
             text("🎨 Accent Theme")
                 .size(11)
@@ -187,46 +187,52 @@ pub fn view_context_menu<'a>(
                 .shaping(text::Shaping::Advanced),
             theme_row,
             rule::horizontal(1),
-            menu_btn("⚽ Football", MenuAction::PlayToy(ToyKind::Football)),
-            menu_btn("🏀 Basketball", MenuAction::PlayToy(ToyKind::Basket)),
-            menu_btn("🤹 Juggling", MenuAction::PlayToy(ToyKind::Juggle)),
-            menu_btn("⭕ Hula hoop", MenuAction::PlayToy(ToyKind::Hoop)),
-            menu_btn("🎯 Toy gun prank", MenuAction::Prank),
+            menu_btn("⚽ Football", MenuAction::PlayToy(ToyKind::Football), accent),
+            menu_btn("🏀 Basketball", MenuAction::PlayToy(ToyKind::Basket), accent),
+            menu_btn("🤹 Juggling", MenuAction::PlayToy(ToyKind::Juggle), accent),
+            menu_btn("⭕ Hula hoop", MenuAction::PlayToy(ToyKind::Hoop), accent),
+            menu_btn("🎯 Toy gun prank", MenuAction::Prank, accent),
             rule::horizontal(1),
-            menu_btn("🚀 Jet fly", MenuAction::Fly),
-            menu_btn("🔵 Blue power", MenuAction::Power),
-            menu_btn("✨ Teleport", MenuAction::Teleport),
-            menu_btn("💃 Dance", MenuAction::Dance),
-            menu_btn("⬆ Jump", MenuAction::Jump),
-            menu_btn(sleep_label, MenuAction::SleepOrWake),
-            menu_btn("⏱ Focus 25 min", MenuAction::Focus),
+            menu_btn("🚀 Jet fly", MenuAction::Fly, accent),
+            menu_btn("🔵 Blue power", MenuAction::Power, accent),
+            menu_btn("✨ Teleport", MenuAction::Teleport, accent),
+            menu_btn("💃 Dance", MenuAction::Dance, accent),
+            menu_btn("⬆ Jump", MenuAction::Jump, accent),
+            menu_btn(sleep_label, MenuAction::SleepOrWake, accent),
+            menu_btn("⏱ Focus 25 min", MenuAction::Focus, accent),
             rule::horizontal(1),
             menu_btn(
                 check_label(bot.settings.follow_mouse, "🖱 Follow mouse"),
                 MenuAction::ToggleFollowMouse,
+                accent,
             ),
             menu_btn(
                 check_label(bot.settings.pranks_on, "🎭 Pranks"),
                 MenuAction::TogglePranks,
+                accent,
             ),
             menu_btn(
                 check_label(bot.settings.sound_on, "🔊 Sounds"),
                 MenuAction::ToggleSound,
+                accent,
             ),
             menu_btn(
                 check_label(bot.settings.steps_on, "👣 Footsteps"),
                 MenuAction::ToggleSteps,
+                accent,
             ),
             menu_btn(
                 check_label(bot.settings.voice_on, "🗣 Voice reminders"),
                 MenuAction::ToggleVoice,
+                accent,
             ),
             menu_btn(
                 check_label(bot.settings.read_select, "📖 Read selected words"),
                 MenuAction::ToggleReadSelect,
+                accent,
             ),
             rule::horizontal(1),
-            menu_btn("⏻ Quit", MenuAction::Quit),
+            menu_btn("⏻ Quit", MenuAction::Quit, accent),
         ]
         .spacing(2),
     )

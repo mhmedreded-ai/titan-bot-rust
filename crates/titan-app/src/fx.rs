@@ -58,6 +58,21 @@ fn rgb(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color::from_rgba8(r, g, b, a)
 }
 
+fn accent_tones((r, g, b): (u8, u8, u8)) -> ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)) {
+    let deep = (
+        (r as f32 * 0.82).round() as u8,
+        (g as f32 * 0.82).round() as u8,
+        (b as f32 * 0.82).round() as u8,
+    );
+    let main = (r, g, b);
+    let bright = (
+        r.saturating_add(((255 - r) as f32 * 0.52).round() as u8),
+        g.saturating_add(((255 - g) as f32 * 0.52).round() as u8),
+        b.saturating_add(((255 - b) as f32 * 0.52).round() as u8),
+    );
+    (deep, main, bright)
+}
+
 /// Deterministic fast PRNG matching simple jitter for arcs without allocating.
 fn det_rand(seed: &mut u64) -> f32 {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -80,11 +95,18 @@ fn ellipse_path(cx: f32, cy: f32, rx: f32, ry: f32, segments: usize) -> Path {
     })
 }
 
-pub fn draw_power_back(frame: &mut Frame, origin: Point, now: f64, t: f64) {
+pub fn draw_power_back(
+    frame: &mut Frame,
+    origin: Point,
+    now: f64,
+    t: f64,
+    accent: (u8, u8, u8),
+) {
     let k = power_level(t) as f32;
     if k < 0.03 {
         return;
     }
+    let (deep, main, bright) = accent_tones(accent);
     let cx = origin.x + W * 0.5;
     let cy = origin.y + H - 112.0;
     let now_f = now as f32;
@@ -94,7 +116,7 @@ pub fn draw_power_back(frame: &mut Frame, origin: Point, now: f64, t: f64) {
     let g = 78.0 * k;
     frame.fill(
         &ellipse_path(cx, origin.y + H - 15.0, g, 11.0, 28),
-        rgb(0, 191, 255, 0.25),
+        rgb(deep.0, deep.1, deep.2, 0.25),
     );
 
     // Expanding shock rings on floor
@@ -105,16 +127,16 @@ pub fn draw_power_back(frame: &mut Frame, origin: Point, now: f64, t: f64) {
         frame.stroke(
             &ellipse_path(cx, origin.y + H - 15.0, r, r / 5.0, 28),
             Stroke::default()
-                .with_color(rgb(0, 229, 255, (1.0 - ph) * 0.85))
+                .with_color(rgb(main.0, main.1, main.2, (1.0 - ph) * 0.85))
                 .with_width(w),
         );
     }
 
     // 3 layered translucent undulating energy auras
     let layers = [
-        (86.0_f32, 126.0_f32, rgb(0, 191, 255, 0.16)),
-        (68.0_f32, 106.0_f32, rgb(0, 216, 255, 0.24)),
-        (48.0_f32, 82.0_f32, rgb(127, 243, 255, 0.28)),
+        (86.0_f32, 126.0_f32, rgb(deep.0, deep.1, deep.2, 0.16)),
+        (68.0_f32, 106.0_f32, rgb(main.0, main.1, main.2, 0.24)),
+        (48.0_f32, 82.0_f32, rgb(bright.0, bright.1, bright.2, 0.28)),
     ];
     for (n, (rx, ry, color)) in layers.into_iter().enumerate() {
         let path = Path::new(|b| {
@@ -146,18 +168,25 @@ pub fn draw_power_back(frame: &mut Frame, origin: Point, now: f64, t: f64) {
     }
 }
 
-pub fn draw_power_front(frame: &mut Frame, origin: Point, now: f64, t: f64) {
+pub fn draw_power_front(
+    frame: &mut Frame,
+    origin: Point,
+    now: f64,
+    t: f64,
+    accent: (u8, u8, u8),
+) {
     let k = power_level(t) as f32;
     if k < 0.03 {
         return;
     }
+    let (deep, main, bright) = accent_tones(accent);
     let cx = origin.x + W * 0.5;
     let cy = origin.y + H - 112.0;
 
     let spark_colors = [
         rgb(255, 255, 255, 0.9),
-        rgb(127, 243, 255, 0.85),
-        rgb(0, 229, 255, 0.85),
+        rgb(bright.0, bright.1, bright.2, 0.85),
+        rgb(main.0, main.1, main.2, 0.85),
     ];
     for i in 0..26 {
         if (i as f32) / 26.0 > k {
@@ -187,8 +216,8 @@ pub fn draw_power_front(frame: &mut Frame, origin: Point, now: f64, t: f64) {
                     b.line_to(Point::new(px, py));
                 }
             });
-            frame.stroke(&arc, Stroke::default().with_color(rgb(0, 191, 255, 0.85)).with_width(5.0));
-            frame.stroke(&arc, Stroke::default().with_color(rgb(232, 251, 255, 0.95)).with_width(2.0));
+            frame.stroke(&arc, Stroke::default().with_color(rgb(deep.0, deep.1, deep.2, 0.85)).with_width(5.0));
+            frame.stroke(&arc, Stroke::default().with_color(rgb(255, 255, 255, 0.95)).with_width(2.0));
         }
     }
 
@@ -203,12 +232,13 @@ pub fn draw_power_front(frame: &mut Frame, origin: Point, now: f64, t: f64) {
         );
         frame.stroke(
             &ellipse_path(cx, cy, r * 0.7, r * 0.8, 32),
-            Stroke::default().with_color(rgb(127, 243, 255, 1.0 - u)).with_width(w2),
+            Stroke::default().with_color(rgb(bright.0, bright.1, bright.2, 1.0 - u)).with_width(w2),
         );
     }
 }
 
-pub fn draw_teleport_glow(frame: &mut Frame, origin: Point, now: f64) {
+pub fn draw_teleport_glow(frame: &mut Frame, origin: Point, now: f64, accent: (u8, u8, u8)) {
+    let (deep, main, bright) = accent_tones(accent);
     let cx = origin.x + W * 0.5;
     let cy = origin.y + H - 105.0;
     let now_f = now as f32;
@@ -227,14 +257,14 @@ pub fn draw_teleport_glow(frame: &mut Frame, origin: Point, now: f64) {
             }
             b.close();
         });
-        frame.fill(&path, rgb(0, 191, 255, alpha));
+        frame.fill(&path, rgb(deep.0, deep.1, deep.2, alpha));
     }
 
     for i in 0..3 {
         let r = ((now * 90.0 + (i as f64) * 40.0) % 120.0) as f32;
         frame.stroke(
             &ellipse_path(cx, origin.y + H - 14.0, r, r / 5.0, 28),
-            Stroke::default().with_color(rgb(0, 229, 255, 0.9)).with_width(2.0),
+            Stroke::default().with_color(rgb(main.0, main.1, main.2, 0.9)).with_width(2.0),
         );
     }
 
@@ -242,7 +272,7 @@ pub fn draw_teleport_glow(frame: &mut Frame, origin: Point, now: f64) {
         let sx = cx + ((i as f32) * 7.3).sin() * 95.0;
         let sy = origin.y + H - ((now * 140.0 + (i as f64) * 37.0) % 230.0) as f32;
         let line = Path::line(Point::new(sx, sy), Point::new(sx, sy - 9.0));
-        frame.stroke(&line, Stroke::default().with_color(rgb(127, 243, 255, 0.9)).with_width(2.0));
+        frame.stroke(&line, Stroke::default().with_color(rgb(bright.0, bright.1, bright.2, 0.9)).with_width(2.0));
     }
 }
 
@@ -312,7 +342,7 @@ pub fn draw_hoop(
     }
 }
 
-pub fn draw_gun(frame: &mut Frame, origin: Point, t: f64) {
+pub fn draw_gun(frame: &mut Frame, origin: Point, t: f64, accent: (u8, u8, u8)) {
     if t < 0.45 {
         return;
     }
@@ -328,7 +358,12 @@ pub fn draw_gun(frame: &mut Frame, origin: Point, t: f64) {
         b.close();
     });
     frame.fill(&grip, rgb(13, 27, 42, 1.0));
-    frame.stroke(&grip, Stroke::default().with_color(rgb(0, 216, 255, 1.0)).with_width(1.5));
+    frame.stroke(
+        &grip,
+        Stroke::default()
+            .with_color(rgb(accent.0, accent.1, accent.2, 1.0))
+            .with_width(1.5),
+    );
 
     let body = Path::rectangle(Point::new(hx - 8.0, hy - 11.0), Size::new(34.0, 14.0));
     frame.fill(&body, rgb(232, 251, 255, 1.0));

@@ -20,7 +20,7 @@ use titan_core::state::{
     ActionState, MoodKind, RobotState, SideEffect, ToyKind, DROWSY_TIME, LIE_TIME, POWER_TIME,
     RISE_TIME, WAVE_TIME,
 };
-use titan_core::storage::Storage;
+use titan_core::storage::{AccentTheme, Storage};
 use titan_core::tasks::TaskList;
 use titan_platform::{
     create_cursor_tracker, create_selection_watcher, CursorTracker, ScreenPoint, SelectionWatcher,
@@ -35,6 +35,16 @@ const JUMP_AIR_END: f64 = 1.1;
 const JUMP_HEIGHT: f64 = 80.0;
 /// Assets are packed at 2x AI-upscaled resolution and rendered at 1x logical size for crispness.
 const SPRITE_SCALE: f32 = 2.0;
+
+fn processing_for_theme(theme: AccentTheme) -> SpriteProcessing {
+    match theme {
+        AccentTheme::Cyan => SpriteProcessing::cyan(),
+        AccentTheme::Purple => SpriteProcessing::purple(),
+        AccentTheme::Red => SpriteProcessing::red(),
+        AccentTheme::Green => SpriteProcessing::green(),
+        AccentTheme::Gold => SpriteProcessing::gold(),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -132,10 +142,7 @@ impl RobotApp {
 
         let mut assets =
             AssetStore::from_embedded(DEFAULT_BUDGET_BYTES).expect("load embedded sprites.pak");
-        assets.set_processing(SpriteProcessing {
-            hue_shift_deg: settings.accent_theme.hue_shift_deg(),
-            ..Default::default()
-        });
+        assets.set_processing(processing_for_theme(settings.accent_theme));
         let mut sound_bank = SoundBank::default();
         sound_bank.synthesize_all();
 
@@ -614,10 +621,7 @@ impl RobotApp {
             MenuAction::SetTheme(theme) => {
                 self.bot.settings.accent_theme = theme;
                 let _ = self.storage.save_settings(&self.bot.settings);
-                self.assets.set_processing(SpriteProcessing {
-                    hue_shift_deg: theme.hue_shift_deg(),
-                    ..Default::default()
-                });
+                self.assets.set_processing(processing_for_theme(theme));
                 self.handle_cache.clear();
             }
             MenuAction::CloseMenu => {
@@ -1331,9 +1335,10 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
     ) -> Vec<Geometry<iced::Renderer>> {
         let mut frame = Frame::new(renderer, bounds.size());
         let t = (self.now - self.app.bot.action_start).max(0.0);
+        let accent = self.app.bot.settings.accent_theme.accent_rgb8();
 
         match &self.app.bot.action {
-            ActionState::Power => fx::draw_power_back(&mut frame, self.origin, self.now, t),
+            ActionState::Power => fx::draw_power_back(&mut frame, self.origin, self.now, t, accent),
             ActionState::Toy(ToyKind::Hoop) => {
                 if let Some(sp) = &self.sprite {
                     fx::draw_hoop(
@@ -1348,7 +1353,7 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
                 }
             }
             ActionState::Teleport { .. } => {
-                fx::draw_teleport_glow(&mut frame, self.origin, self.now);
+                fx::draw_teleport_glow(&mut frame, self.origin, self.now, accent);
             }
             ActionState::Fly { .. } => {
                 let hover = self.sprite.as_ref().map(|s| s.hover).unwrap_or(0.0);
@@ -1398,8 +1403,8 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
             ActionState::Toy(ToyKind::Moonwalk) => {
                 fx::draw_moonwalk_notes(&mut frame, self.origin, t);
             }
-            ActionState::Power => fx::draw_power_front(&mut frame, self.origin, self.now, t),
-            ActionState::Gun { .. } => fx::draw_gun(&mut frame, self.origin, t),
+            ActionState::Power => fx::draw_power_front(&mut frame, self.origin, self.now, t, accent),
+            ActionState::Gun { .. } => fx::draw_gun(&mut frame, self.origin, t, accent),
             _ => {}
         }
 
