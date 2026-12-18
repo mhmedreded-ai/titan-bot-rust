@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{GLOBAL_HANDLE, HANDLE, HWND, POINT};
+use windows_sys::Win32::Foundation::{HANDLE, HGLOBAL, HWND, POINT};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
     GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetCursorInfo, GetCursorPos, GetDoubleClickTime, GetForegroundWindow,
-    GetWindowThreadProcessId, LoadCursorW, CURSORINFO, IDC_IBEAM,
+    GetWindowThreadProcessId, LoadCursorW, CURSORINFO, HCURSOR, IDC_IBEAM,
 };
 
 use crate::{CursorTracker, OverlayHost, PlatformBackend, ScreenPoint, SelectionFilter, SelectionWatcher};
@@ -105,11 +105,11 @@ impl Drop for WindowsSelectionWatcher {
     }
 }
 
-fn is_ibeam_cursor(ibeam_handle: isize) -> bool {
+fn is_ibeam_cursor(ibeam_handle: HCURSOR) -> bool {
     let mut info = CURSORINFO {
         cbSize: std::mem::size_of::<CURSORINFO>() as u32,
         flags: 0,
-        hCursor: 0,
+        hCursor: std::ptr::null_mut(),
         ptScreenPos: POINT { x: 0, y: 0 },
     };
     let ok = unsafe { GetCursorInfo(&mut info) };
@@ -118,7 +118,7 @@ fn is_ibeam_cursor(ibeam_handle: isize) -> bool {
 
 fn open_clipboard_retry() -> bool {
     for _ in 0..6 {
-        if unsafe { OpenClipboard(0 as HWND) } != 0 {
+        if unsafe { OpenClipboard(std::ptr::null_mut() as HWND) } != 0 {
             return true;
         }
         thread::sleep(Duration::from_millis(10));
@@ -146,8 +146,8 @@ fn backup_clipboard() -> Option<Vec<(u32, Vec<u8>)>> {
         if is_unsaveable_format(fmt) {
             continue;
         }
-        let handle = unsafe { GetClipboardData(fmt) } as GLOBAL_HANDLE;
-        if handle == 0 {
+        let handle = unsafe { GetClipboardData(fmt) } as HGLOBAL;
+        if handle.is_null() {
             continue;
         }
         let size = unsafe { GlobalSize(handle) };
@@ -178,7 +178,7 @@ fn restore_clipboard(saved: &[(u32, Vec<u8>)]) {
     unsafe { EmptyClipboard() };
     for (fmt, blob) in saved {
         let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE, blob.len()) };
-        if handle == 0 {
+        if handle.is_null() {
             continue;
         }
         let ptr = unsafe { GlobalLock(handle) };
@@ -189,7 +189,7 @@ fn restore_clipboard(saved: &[(u32, Vec<u8>)]) {
         unsafe {
             std::ptr::copy_nonoverlapping(blob.as_ptr(), ptr as *mut u8, blob.len());
             GlobalUnlock(handle);
-            if SetClipboardData(*fmt, handle as HANDLE) == 0 {
+            if SetClipboardData(*fmt, handle as HANDLE).is_null() {
                 GlobalFree(handle);
             }
         }
@@ -201,8 +201,8 @@ fn read_clipboard_unicode() -> String {
     if !open_clipboard_retry() {
         return String::new();
     }
-    let handle = unsafe { GetClipboardData(CF_UNICODETEXT) } as GLOBAL_HANDLE;
-    let out = if handle != 0 {
+    let handle = unsafe { GetClipboardData(CF_UNICODETEXT) } as HGLOBAL;
+    let out = if !handle.is_null() {
         let ptr = unsafe { GlobalLock(handle) } as *const u16;
         if !ptr.is_null() {
             let mut len = 0usize;
@@ -255,7 +255,7 @@ fn send_ctrl_c() {
 
 fn foreground_allows_copy() -> bool {
     let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd == 0 {
+    if hwnd.is_null() {
         return false;
     }
     let mut pid = 0u32;
@@ -286,7 +286,7 @@ fn any_modifier_or_mouse_down() -> bool {
 }
 
 fn run_windows_watcher(queue: Arc<Mutex<VecDeque<String>>>, stop: Arc<AtomicBool>) {
-    let ibeam = unsafe { LoadCursorW(0, IDC_IBEAM as *const u16) };
+    let ibeam = unsafe { LoadCursorW(std::ptr::null_mut(), IDC_IBEAM) };
     let mut filter = SelectionFilter::default();
 
     let mut down = false;
