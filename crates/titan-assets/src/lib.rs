@@ -419,12 +419,60 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
     )
 }
 
+pub fn heal_narrow_vertical_slits(width: u32, height: u32, rgba: &mut [u8]) {
+    let w = width as usize;
+    let h = height as usize;
+    if w < 6 || h == 0 || rgba.len() < w * h * 4 {
+        return;
+    }
+
+    for y in 0..h {
+        let row = y * w;
+        let mut x = 0usize;
+        while x < w {
+            if rgba[(row + x) * 4 + 3] < 220 {
+                let x0 = x;
+                while x < w && rgba[(row + x) * 4 + 3] < 220 {
+                    x += 1;
+                }
+                let x1 = x - 1;
+                let run_len = x1 - x0 + 1;
+                if run_len <= 4 && x0 >= 2 && x1 + 2 < w {
+                    let left_ok = rgba[(row + x0 - 1) * 4 + 3] >= 220
+                        && rgba[(row + x0 - 2) * 4 + 3] >= 220;
+                    let right_ok = rgba[(row + x1 + 1) * 4 + 3] >= 220
+                        && rgba[(row + x1 + 2) * 4 + 3] >= 220;
+                    if left_ok && right_ok {
+                        let lp = (row + x0 - 1) * 4;
+                        let rp = (row + x1 + 1) * 4;
+                        let (lr, lg, lb) = (rgba[lp] as f32, rgba[lp + 1] as f32, rgba[lp + 2] as f32);
+                        let (rr, rg, rb) = (rgba[rp] as f32, rgba[rp + 1] as f32, rgba[rp + 2] as f32);
+                        let span = (run_len + 1) as f32;
+                        for (offset, gx) in (x0..=x1).enumerate() {
+                            let t = (offset + 1) as f32 / span;
+                            let p = (row + gx) * 4;
+                            rgba[p] = (lr + (rr - lr) * t).round() as u8;
+                            rgba[p + 1] = (lg + (rg - lg) * t).round() as u8;
+                            rgba[p + 2] = (lb + (rb - lb) * t).round() as u8;
+                            rgba[p + 3] = 255;
+                        }
+                    }
+                }
+            } else {
+                x += 1;
+            }
+        }
+    }
+}
+
 pub fn post_process_rgba(width: u32, height: u32, rgba: &mut [u8], proc_cfg: SpriteProcessing) {
     let w = width as usize;
     let h = height as usize;
     if w == 0 || h == 0 || rgba.len() < w * h * 4 {
         return;
     }
+
+    heal_narrow_vertical_slits(width, height, rgba);
 
     // Pass A: Vibrance, contrast, and selective cyan/blue accent hue-shift on visible pixels.
     for px in rgba.chunks_exact_mut(4) {
@@ -696,5 +744,40 @@ mod tests {
 
         let recolored = store.get_animation("idle").expect("re-decode idle");
         assert!(!recolored.is_empty());
+    }
+
+    #[test]
+    fn test_heal_narrow_vertical_slits() {
+        // 24x1 row:
+        // x=0..=3 opaque (100, 120, 140, 255)
+        // x=4..=7 transparent 4px slit -> should be healed to a==255
+        // x=8..=11 opaque (100, 120, 140, 255)
+        // x=12..=21 transparent 10px real gap -> must remain a==0
+        // x=22..=23 opaque
+        let w = 24u32;
+        let mut rgba = vec![0u8; w as usize * 4];
+        for x in [0usize, 1, 2, 3, 8, 9, 10, 11, 22, 23] {
+            let p = x * 4;
+            rgba[p] = 100;
+            rgba[p + 1] = 120;
+            rgba[p + 2] = 140;
+            rgba[p + 3] = 255;
+        }
+        heal_narrow_vertical_slits(w, 1, &mut rgba);
+        for x in 4..=7 {
+            assert_eq!(rgba[x * 4 + 3], 255, "4px interior slit at x={x} should heal");
+            assert_eq!(rgba[x * 4], 100);
+        }
+        for x in 12..=21 {
+            assert_eq!(rgba[x * 4 + 3], 0, "10px real gap at x={x} must remain transparent");
+        }
+
+        // Verify actual embedded idle[0] arm slits at y=270, x=94 & x=202 are healed
+        let mut store = AssetStore::from_embedded(DEFAULT_BUDGET_BYTES).expect("load embedded pak");
+        let idle = store.get_animation("idle").expect("decode idle");
+        let f0 = &idle[0];
+        let w0 = f0.width as usize;
+        assert_eq!(f0.rgba[(270 * w0 + 94) * 4 + 3], 255);
+        assert_eq!(f0.rgba[(270 * w0 + 202) * 4 + 3], 255);
     }
 }
