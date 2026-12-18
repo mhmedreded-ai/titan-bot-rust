@@ -1,9 +1,8 @@
 use iced::widget::{button, column, container, row, rule, scrollable, text, text_input};
-use iced::{Border, Color, Element, Length, Padding, Point};
+use iced::{Border, Color, Element, Length, Padding, Point, Rectangle, Size};
 
 use titan_core::tasks::TaskItem;
 
-use crate::fx::W;
 use crate::menu::{self, menu_rect};
 use crate::renderer::AppEvent;
 
@@ -43,12 +42,17 @@ impl ActiveOverlay {
         )
     }
 
-    pub fn rect(&self, origin: Point, fullscreen_overlay: bool) -> Option<(i32, i32, i32, i32)> {
+    pub fn rect(
+        &self,
+        sprite_rect: Rectangle,
+        viewport: Size,
+        fullscreen_overlay: bool,
+    ) -> Option<(i32, i32, i32, i32)> {
         match self {
             Self::None => None,
-            Self::ContextMenu => Some(menu_rect(origin, fullscreen_overlay)),
+            Self::ContextMenu => Some(menu_rect(sprite_rect, viewport, fullscreen_overlay)),
             _ => {
-                let pos = card_position(origin, fullscreen_overlay);
+                let pos = card_position(sprite_rect, viewport, fullscreen_overlay);
                 Some((
                     pos.x.round() as i32,
                     pos.y.round() as i32,
@@ -60,14 +64,15 @@ impl ActiveOverlay {
     }
 }
 
-pub fn card_position(origin: Point, fullscreen_overlay: bool) -> Point {
+pub fn card_position(sprite_rect: Rectangle, viewport: Size, fullscreen_overlay: bool) -> Point {
     if fullscreen_overlay {
-        let x = if origin.x + W + 12.0 + CARD_W < 1880.0 {
-            origin.x + W + 12.0
+        let right_x = sprite_rect.x + sprite_rect.width + 14.0;
+        let x = if right_x + CARD_W + 8.0 <= viewport.width {
+            right_x
         } else {
-            (origin.x - CARD_W - 12.0).max(8.0)
+            (sprite_rect.x - CARD_W - 14.0).clamp(8.0, (viewport.width - CARD_W - 8.0).max(8.0))
         };
-        let y = origin.y.max(8.0);
+        let y = (sprite_rect.y - 12.0).clamp(8.0, (viewport.height - CARD_H - 8.0).max(8.0));
         Point::new(x, y)
     } else {
         Point::new(7.0, 8.0)
@@ -133,7 +138,8 @@ pub fn view_overlay<'a>(
     overlay: &'a ActiveOverlay,
     tasks: &'a [TaskItem],
     bot: &titan_core::state::RobotState,
-    origin: Point,
+    sprite_rect: Rectangle,
+    viewport: Size,
     fullscreen_overlay: bool,
 ) -> Option<Element<'a, AppEvent>> {
     let (ar, ag, ab) = bot.settings.accent_theme.accent_rgb8();
@@ -141,7 +147,12 @@ pub fn view_overlay<'a>(
 
     match overlay {
         ActiveOverlay::None => None,
-        ActiveOverlay::ContextMenu => Some(menu::view_context_menu(bot, origin, fullscreen_overlay)),
+        ActiveOverlay::ContextMenu => Some(menu::view_context_menu(
+            bot,
+            sprite_rect,
+            viewport,
+            fullscreen_overlay,
+        )),
         ActiveOverlay::Assistant { input } => {
             let content = column![
                 header_bar("💬 Titan Assistant", accent, None),
@@ -167,7 +178,13 @@ pub fn view_overlay<'a>(
             ]
             .spacing(8);
 
-            Some(wrap_card(content.into(), origin, fullscreen_overlay, accent))
+            Some(wrap_card(
+                content.into(),
+                sprite_rect,
+                viewport,
+                fullscreen_overlay,
+                accent,
+            ))
         }
         ActiveOverlay::Tasks {
             title_input,
@@ -238,7 +255,13 @@ pub fn view_overlay<'a>(
 
             content = content.push(scrollable(list_col).height(Length::Fill));
 
-            Some(wrap_card(content.into(), origin, fullscreen_overlay, accent))
+            Some(wrap_card(
+                content.into(),
+                sprite_rect,
+                viewport,
+                fullscreen_overlay,
+                accent,
+            ))
         }
         ActiveOverlay::AskName { input } => {
             let content = column![
@@ -257,7 +280,13 @@ pub fn view_overlay<'a>(
             ]
             .spacing(10);
 
-            Some(wrap_card(content.into(), origin, fullscreen_overlay, accent))
+            Some(wrap_card(
+                content.into(),
+                sprite_rect,
+                viewport,
+                fullscreen_overlay,
+                accent,
+            ))
         }
         ActiveOverlay::SpeechCard { title, body } => {
             let read_btn = button(text("Read").size(12).color(Color::from_rgb8(0x04, 0x10, 0x1C)))
@@ -285,18 +314,25 @@ pub fn view_overlay<'a>(
             ]
             .spacing(6);
 
-            Some(wrap_card(content.into(), origin, fullscreen_overlay, accent))
+            Some(wrap_card(
+                content.into(),
+                sprite_rect,
+                viewport,
+                fullscreen_overlay,
+                accent,
+            ))
         }
     }
 }
 
 fn wrap_card<'a>(
     inner: Element<'a, AppEvent>,
-    origin: Point,
+    sprite_rect: Rectangle,
+    viewport: Size,
     fullscreen_overlay: bool,
     accent: Color,
 ) -> Element<'a, AppEvent> {
-    let pos = card_position(origin, fullscreen_overlay);
+    let pos = card_position(sprite_rect, viewport, fullscreen_overlay);
     let card = container(inner)
         .width(Length::Fixed(CARD_W))
         .height(Length::Fixed(CARD_H))
@@ -321,4 +357,29 @@ fn wrap_card<'a>(
             bottom: 0.0,
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_card_anchors_near_sprite_and_clamps_to_viewport() {
+        let viewport = Size::new(1536.0, 960.0);
+
+        // Centered robot -> card opens 14px to the right of sprite and aligned near sprite top
+        let center_sprite = Rectangle::new(Point::new(500.0, 350.0), Size::new(150.0, 207.0));
+        let p1 = card_position(center_sprite, viewport, true);
+        assert_eq!(p1, Point::new(664.0, 338.0));
+
+        // Near right edge -> card flips to the left of sprite instead of going off-screen
+        let right_sprite = Rectangle::new(Point::new(1350.0, 350.0), Size::new(150.0, 207.0));
+        let p2 = card_position(right_sprite, viewport, true);
+        assert_eq!(p2, Point::new(1350.0 - CARD_W - 14.0, 338.0));
+
+        // Near bottom edge -> y clamps inside viewport height
+        let bottom_sprite = Rectangle::new(Point::new(500.0, 800.0), Size::new(150.0, 207.0));
+        let p3 = card_position(bottom_sprite, viewport, true);
+        assert_eq!(p3.y, viewport.height - CARD_H - 8.0);
+    }
 }

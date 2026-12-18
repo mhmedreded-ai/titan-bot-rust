@@ -1,10 +1,9 @@
 use iced::widget::{button, column, container, row, rule, scrollable, text};
-use iced::{Border, Color, Element, Length, Padding, Point};
+use iced::{Border, Color, Element, Length, Padding, Point, Rectangle, Size};
 
 use titan_core::state::{ActionState, RobotState, ToyKind};
 use titan_core::storage::AccentTheme;
 
-use crate::fx::W;
 use crate::renderer::AppEvent;
 
 pub const MENU_W: f32 = 250.0;
@@ -35,22 +34,27 @@ pub enum MenuAction {
     Quit,
 }
 
-pub fn menu_position(origin: Point, fullscreen_overlay: bool) -> Point {
+pub fn menu_position(sprite_rect: Rectangle, viewport: Size, fullscreen_overlay: bool) -> Point {
     if fullscreen_overlay {
-        let x = if origin.x + W + 12.0 + MENU_W < 1880.0 {
-            origin.x + W + 10.0
+        let right_x = sprite_rect.x + sprite_rect.width + 14.0;
+        let x = if right_x + MENU_W + 8.0 <= viewport.width {
+            right_x
         } else {
-            (origin.x - MENU_W - 10.0).max(8.0)
+            (sprite_rect.x - MENU_W - 14.0).clamp(8.0, (viewport.width - MENU_W - 8.0).max(8.0))
         };
-        let y = origin.y.max(8.0);
+        let y = (sprite_rect.y - 12.0).clamp(8.0, (viewport.height - MENU_H - 8.0).max(8.0));
         Point::new(x, y)
     } else {
         Point::new(35.0, 6.0)
     }
 }
 
-pub fn menu_rect(origin: Point, fullscreen_overlay: bool) -> (i32, i32, i32, i32) {
-    let pos = menu_position(origin, fullscreen_overlay);
+pub fn menu_rect(
+    sprite_rect: Rectangle,
+    viewport: Size,
+    fullscreen_overlay: bool,
+) -> (i32, i32, i32, i32) {
+    let pos = menu_position(sprite_rect, viewport, fullscreen_overlay);
     (
         pos.x.round() as i32,
         pos.y.round() as i32,
@@ -105,10 +109,11 @@ fn check_label(checked: bool, label: &str) -> String {
 
 pub fn view_context_menu<'a>(
     bot: &RobotState,
-    origin: Point,
+    sprite_rect: Rectangle,
+    viewport: Size,
     fullscreen_overlay: bool,
 ) -> Element<'a, AppEvent> {
-    let pos = menu_position(origin, fullscreen_overlay);
+    let pos = menu_position(sprite_rect, viewport, fullscreen_overlay);
     let sleep_label = if bot.action.is_asleep() || matches!(bot.action, ActionState::Drowsy) {
         "☀ Wake up"
     } else {

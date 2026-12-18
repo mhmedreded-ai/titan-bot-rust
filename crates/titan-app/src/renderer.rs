@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -149,6 +150,7 @@ pub struct RobotApp {
     dragging: bool,
     drag_offset: (f64, f64),
     pub fullscreen_overlay: bool,
+    viewport: Cell<Size>,
     pub last_input_regions: Vec<(i32, i32, i32, i32)>,
     pub last_keyboard_on: bool,
     pub last_window_pos: Option<(i32, i32)>,
@@ -212,6 +214,7 @@ impl RobotApp {
             dragging: false,
             drag_offset: (0.0, 0.0),
             fullscreen_overlay,
+            viewport: Cell::new(Size::new(1920.0, 1080.0)),
             last_input_regions: Vec::new(),
             last_keyboard_on: false,
             last_window_pos: None,
@@ -247,14 +250,41 @@ impl RobotApp {
         )
     }
 
+    pub fn sprite_bounds(&self) -> Rectangle {
+        let origin = self.robot_origin();
+        let (sw, sh, offx, offy, hover, jump) = if let Some(sp) = &self.current_sprite {
+            (
+                sp.width as f32 / SPRITE_SCALE,
+                sp.height as f32 / SPRITE_SCALE,
+                sp.offx,
+                sp.offy,
+                sp.hover,
+                sp.jump,
+            )
+        } else {
+            (150.0, 207.0, 0.0, 0.0, 0.0, 0.0)
+        };
+        let anchor_x = origin.x + W * 0.5 + offx;
+        let anchor_y = origin.y + H - hover - jump + offy;
+        Rectangle::new(
+            Point::new((anchor_x - sw * 0.5).round(), (anchor_y - sh).round()),
+            Size::new(sw, sh),
+        )
+    }
+
     pub fn input_regions(&self) -> Vec<(i32, i32, i32, i32)> {
         let origin = self.robot_origin();
+        let sprite_rect = self.sprite_bounds();
+        let viewport = self.viewport.get();
         let x = (origin.x.round() as i32 - INPUT_PAD_X).max(0);
         let y = (origin.y.round() as i32 - INPUT_PAD_TOP).max(0);
         let w = W as i32 + INPUT_PAD_X * 2;
         let h = H as i32 + INPUT_PAD_TOP + INPUT_PAD_BOTTOM;
         let mut rects = vec![(x, y, w, h)];
-        if let Some(ov_rect) = self.overlay.rect(origin, self.fullscreen_overlay) {
+        if let Some(ov_rect) = self
+            .overlay
+            .rect(sprite_rect, viewport, self.fullscreen_overlay)
+        {
             rects.push(ov_rect);
         }
         rects
@@ -1214,6 +1244,8 @@ impl RobotApp {
     pub fn view(&self) -> Element<'_, AppEvent> {
         let now = self.now_secs();
         let origin = self.robot_origin();
+        let sprite_rect = self.sprite_bounds();
+        let viewport = self.viewport.get();
         let sprite = self.current_sprite.clone();
         let bubble = self.active_bubble_text(now);
 
@@ -1253,12 +1285,16 @@ impl RobotApp {
                 .width(Length::Fixed(W))
                 .align_x(alignment::Horizontal::Center);
 
+            let bubble_top = (sprite_rect.y - 44.0).max(4.0);
+            let bubble_left = (sprite_rect.x + sprite_rect.width * 0.5 - W * 0.5)
+                .clamp(0.0, (viewport.width - W).max(0.0));
+
             container(centered_above_robot)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(Padding {
-                    top: origin.y + 4.0,
-                    left: origin.x,
+                    top: bubble_top,
+                    left: bubble_left,
                     right: 0.0,
                     bottom: 0.0,
                 })
@@ -1271,7 +1307,8 @@ impl RobotApp {
             &self.overlay,
             &self.tasks.items,
             &self.bot,
-            origin,
+            sprite_rect,
+            viewport,
             self.fullscreen_overlay,
         ) {
             stack![canvas_view, bubble_layer, overlay_elem].into()
@@ -1370,6 +1407,9 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry<iced::Renderer>> {
+        if self.app.fullscreen_overlay && bounds.width > 100.0 && bounds.height > 100.0 {
+            self.app.viewport.set(bounds.size());
+        }
         let mut frame = Frame::new(renderer, bounds.size());
         let t = (self.now - self.app.bot.action_start).max(0.0);
         let accent = self.app.bot.settings.accent_theme.accent_rgb8();
@@ -1407,19 +1447,12 @@ impl<'a> canvas::Program<AppEvent> for RobotCanvas<'a> {
         }
 
         if let Some(sp) = &self.sprite {
-            let sw = sp.width as f32 / SPRITE_SCALE;
-            let sh = sp.height as f32 / SPRITE_SCALE;
-            let anchor_x = self.origin.x + W * 0.5 + sp.offx;
-            let anchor_y = self.origin.y + H - sp.hover - sp.jump + sp.offy;
-            let dest = Rectangle::new(
-                Point::new((anchor_x - sw * 0.5).round(), (anchor_y - sh).round()),
-                Size::new(sw, sh),
-            );
+            let dest = self.app.sprite_bounds();
             frame.draw_image(
                 dest,
                 CanvasImage::new(sp.handle.clone())
                     .filter_method(FilterMethod::Linear)
-                    .snap(true),
+                    .snap(false),
             );
         }
 
